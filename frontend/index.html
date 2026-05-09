@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<script src="https://unpkg.com/vexflow@4.2.3/build/cjs/vexflow.js"></script>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Note Recognition</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #f4f6fb;
+      color: #1f2937;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 700px;
+      background: white;
+      border-radius: 18px;
+      padding: 28px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 30px;
+    }
+    p {
+      margin: 0 0 18px;
+      line-height: 1.5;
+      color: #4b5563;
+    }
+    .row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 12px 18px;
+      font-size: 15px;
+      cursor: pointer;
+      transition: 0.2s ease;
+    }
+    .mode-label {
+  font-weight: 600;
+  display: block;
+  margin-bottom: 6px;
+}
+
+  .mode-select {
+    width: 260px;
+    padding: 8px 12px;
+    font-size: 15px;
+    border-radius: 8px;
+    border: 1px solid #ccc;
+    background: #f9fafc;
+    cursor: pointer;
+    transition: 0.2s ease;
+  }
+
+  .mode-select:hover {
+    border-color: #6b8cff;
+  }
+
+  .mode-select:focus {
+    outline: none;
+    border-color: #4a6cff;
+    background: #ffffff;
+  }
+    button:hover { transform: translateY(-1px); }
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.6;
+      transform: none;
+    }
+    .primary { background: #2563eb; color: white; }
+    .danger { background: #dc2626; color: white; }
+    .secondary { background: #e5e7eb; color: #111827; }
+    .panel {
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .status {
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .result {
+      font-size: 18px;
+      font-weight: 700;
+      color: #111827;
+      margin-top: 8px;
+    }
+    #musicStaff {
+      width: 100%;
+      max-width: 100%;
+      overflow-x: auto;
+    }
+    .muted { color: #6b7280; font-size: 14px; }
+    audio {
+      width: 100%;
+      margin-top: 12px;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 10px;
+      font-size: 14px;
+      margin-bottom: 16px;
+    }
+    .error { color: #b91c1c; font-weight: 600; }
+    .ok { color: #047857; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Note Recognition</h1>
+    <p>Record a single note with your microphone and send it to the backend API. The server will return the predicted note and confidence.</p>
+
+
+<label class="mode-label">Recognition mode</label>
+
+<select id="modeSelect" class="mode-select">
+  <option value="single">Single note</option>
+  <option value="sequence">Sequence of notes</option>
+</select>
+
+<br><br>
+
+
+    <div class="panel">
+      <div id="status" class="status">Status: idle</div>
+      <div class="muted">Recommended: sing or play one stable note for about 1 second.</div>
+      <audio id="audioPlayer" controls></audio>
+    </div>
+
+    <div class="row">
+      <button id="startBtn" class="primary">Start recording</button>
+      <button id="stopBtn" class="danger" disabled>Stop recording</button>
+      <button id="sendBtn" class="secondary" disabled>Send to API</button>
+      <button id="clearBtn" class="secondary">Clear</button>
+    </div>
+
+    <div class="panel">
+      <div><strong>Result</strong></div>
+      <div id="result" class="result">No prediction yet</div>
+      <div id="details" class="muted"></div>
+      <div id="errorBox" class="error"></div>
+      <div id="musicStaff" style="margin-top: 20px;"></div>
+    </div>
+  </div>
+
+  <script>
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const sendBtn = document.getElementById('sendBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const statusEl = document.getElementById('status');
+    const resultEl = document.getElementById('result');
+    const detailsEl = document.getElementById('details');
+    const errorBox = document.getElementById('errorBox');
+    const audioPlayer = document.getElementById('audioPlayer');
+    const musicStaff = document.getElementById('musicStaff');
+
+
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let audioBlob = null;
+    let stream = null;
+
+    function setStatus(text) {
+      statusEl.textContent = `Status: ${text}`;
+    }
+
+    function clearOutput() {
+      resultEl.textContent = 'No prediction yet';
+      detailsEl.textContent = '';
+      errorBox.textContent = '';
+    }
+    const modeSelect = document.getElementById("modeSelect");
+ 
+
+    modeSelect.addEventListener("change", () => {
+      if (modeSelect.value === "single") {
+        apiUrlInput.value = "http://127.0.0.1:8000/predict";
+      } else {
+        apiUrlInput.value = "http://127.0.0.1:8000/predict-sequence";
+      }
+    });
+
+    startBtn.addEventListener('click', async () => {
+      clearOutput();
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioChunks = [];
+
+        mediaRecorder = new MediaRecorder(stream);
+
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            audioChunks.push(event.data);
+          }
+        };
+
+        mediaRecorder.onstop = () => {
+          audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+          const audioUrl = URL.createObjectURL(audioBlob);
+          audioPlayer.src = audioUrl;
+          sendBtn.disabled = false;
+          setStatus('recording finished');
+        };
+
+        mediaRecorder.start();
+        setStatus('recording...');
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        sendBtn.disabled = true;
+      } catch (error) {
+        errorBox.textContent = 'Microphone access failed: ' + error.message;
+        setStatus('error');
+      }
+    });
+
+    stopBtn.addEventListener('click', () => {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+      }
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+    });
+
+    sendBtn.addEventListener('click', async () => {
+      clearOutput();
+
+      if (!audioBlob) {
+        errorBox.textContent = 'No audio recorded yet.';
+        return;
+      }
+
+      let apiUrl;
+
+      if (modeSelect.value === "single") {
+        apiUrl = "http://127.0.0.1:8000/predict";
+      } else {
+        apiUrl = "http://127.0.0.1:8000/predict-sequence";
+      }
+
+      setStatus('sending to API...');
+      sendBtn.disabled = true;
+
+      try {
+        const formData = new FormData();
+        formData.append('file', audioBlob, 'recording.webm');
+
+        const response = await fetch(apiUrl, {
+          method: 'POST',
+          body: formData
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.detail || 'Prediction failed');
+        }
+
+    if (data.notes) {
+      const noteNames = data.notes.map(item => item.note);
+
+      const notesText = data.notes
+        .map(item => `${item.note} (${item.confidence})`)
+        .join(" → ");
+
+      resultEl.textContent = `Detected sequence: ${notesText}`;
+      detailsEl.textContent = `Count: ${data.count}`;
+
+      drawNotesOnStaff(noteNames);
+
+    } else {
+      resultEl.textContent = `Detected note: ${data.note}`;
+      detailsEl.textContent = `Confidence: ${data.confidence}`;
+
+      drawNotesOnStaff([data.note]);
+    }
+        setStatus('prediction received');
+      } catch (error) {
+        errorBox.textContent = 'API error: ' + error.message;
+        setStatus('error');
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+
+    clearBtn.addEventListener('click', () => {
+      audioBlob = null;
+      audioChunks = [];
+      audioPlayer.src = '';
+      musicStaff.innerHTML = "";
+      sendBtn.disabled = true;
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      clearOutput();
+      setStatus('idle');
+    });
+    function convertNoteToVexFlow(note) {
+  const match = note.match(/^([A-G])(#?)(\d)$/);
+
+  if (!match) return null;
+
+  const letter = match[1].toLowerCase();
+  const sharp = match[2];
+  const octave = match[3];
+
+  return `${letter}${sharp}/${octave}`;
+}
+
+
+function drawNotesOnStaff(noteList) {
+  musicStaff.innerHTML = "";
+
+  if (!noteList || noteList.length === 0) return;
+
+  const VF = Vex.Flow;
+
+  const renderer = new VF.Renderer(musicStaff, VF.Renderer.Backends.SVG);
+  const containerWidth = musicStaff.clientWidth || 600;
+
+  renderer.resize(containerWidth, 180);
+
+  const stave = new VF.Stave(10, 40, containerWidth - 20);
+
+  const context = renderer.getContext();
+
+  
+  stave.addClef("treble");
+  stave.setContext(context).draw();
+
+  const vexNotes = [];
+
+  noteList.forEach(noteName => {
+    const key = convertNoteToVexFlow(noteName);
+
+    if (!key) return;
+
+    const staveNote = new VF.StaveNote({
+      clef: "treble",
+      keys: [key],
+      duration: "q"
+    });
+
+    if (noteName.includes("#")) {
+      staveNote.addModifier(new VF.Accidental("#"), 0);
+    }
+
+    vexNotes.push(staveNote);
+  });
+
+  if (vexNotes.length === 0) return;
+
+  const voice = new VF.Voice({
+    num_beats: vexNotes.length,
+    beat_value: 4
+  });
+
+  voice.addTickables(vexNotes);
+
+  new VF.Formatter()
+    .joinVoices([voice])
+    .format([voice], 600);
+
+  voice.draw(context, stave);
+}
+  </script>
+</body>
+</html>
